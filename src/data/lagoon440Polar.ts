@@ -389,6 +389,195 @@ export const LAGOON_440_POLAR: PolarDiagram = {
   isDefault: true,
 };
 
+// ---------------------------------------------------------------------------------------
+// Polar densification (gap G-11)
+//
+// Only "Main + Jib" has published curves for 8 wind speeds; the other sail plans have 2-3.
+// Missing wind speeds are ESTIMATED: the Main + Jib curve at that wind speed is scaled by the
+// sail plan's own speed ratio to Main + Jib, measured from its published curves (interpolated
+// across wind speed, held constant outside the published range). Published curves are never
+// changed, and estimated curves are flagged with `estimated: true`.
+// ---------------------------------------------------------------------------------------
+
+/** Wind speeds each sail plan should cover (8 per configuration). */
+export const POLAR_TARGET_TWS: Record<string, number[]> = {
+  'Main + Genoa': [6, 8, 10, 12, 14, 16, 18, 20],
+  'Main + Spinnaker': [6, 8, 10, 12, 14, 16, 18, 20],
+  'Main + Asymmetrical': [6, 8, 10, 12, 14, 16, 18, 20],
+  'Code Zero': [4, 5, 6, 7, 8, 9, 10, 12],
+  'Storm Jib + Reefed Main': [25, 28, 30, 33, 35, 40, 45, 50],
+};
+
+function interpolateByTwa(points: { twa: number; speed: number }[], twa: number): number | null {
+  const sorted = [...points].sort((a, b) => a.twa - b.twa);
+  if (sorted.length === 0 || twa < sorted[0].twa || twa > sorted[sorted.length - 1].twa) return null;
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i];
+    const b = sorted[i + 1];
+    if (twa >= a.twa && twa <= b.twa) {
+      const t = b.twa === a.twa ? 0 : (twa - a.twa) / (b.twa - a.twa);
+      return a.speed + t * (b.speed - a.speed);
+    }
+  }
+  return sorted[sorted.length - 1].speed;
+}
+
+/** Reference speed (Main + Jib) at any wind speed: interpolated, sub-6 kt scaled down, >25 kt held. */
+function referenceSpeed(reference: SailPolarData, tws: number, twa: number): number | null {
+  const curves = [...reference.curves].sort((a, b) => a.tws - b.tws);
+  const lowest = curves[0];
+  const highest = curves[curves.length - 1];
+  if (tws <= lowest.tws) {
+    const v = interpolateByTwa(lowest.points, twa);
+    return v === null ? null : v * Math.pow(tws / lowest.tws, 0.85);
+  }
+  if (tws >= highest.tws) return interpolateByTwa(highest.points, twa);
+  for (let i = 0; i < curves.length - 1; i++) {
+    const a = curves[i];
+    const b = curves[i + 1];
+    if (tws >= a.tws && tws <= b.tws) {
+      const va = interpolateByTwa(a.points, twa);
+      const vb = interpolateByTwa(b.points, twa);
+      if (va === null || vb === null) return null;
+      return va + ((tws - a.tws) / (b.tws - a.tws)) * (vb - va);
+    }
+  }
+  return null;
+}
+
+/**
+ * Return a copy of `polar` where every sail configuration listed in `targets` has a curve for
+ * each target wind speed. Existing curves are kept unchanged; new ones are marked `estimated`.
+ */
+export function densifyPolarCurves(
+  polar: PolarDiagram,
+  targets: Record<string, number[]> = POLAR_TARGET_TWS,
+  referenceConfig = 'Main + Jib'
+): PolarDiagram {
+  const reference = polar.polarData.find((p) => p.sailConfig === referenceConfig);
+  if (!reference) return polar;
+
+  const polarData = polar.polarData.map((config) => {
+    const wanted = targets[config.sailConfig];
+    if (!wanted || config === reference) return config;
+    const published = [...config.curves].sort((a, b) => a.tws - b.tws);
+    const twas = published[0].points.map((p) => p.twa);
+
+    // speed ratio vs. reference for each published curve and TWA
+    const ratioAt = (curve: (typeof published)[number], twa: number) => {
+      const own = interpolateByTwa(curve.points, twa);
+      const ref = referenceSpeed(reference, curve.tws, twa);
+      return own !== null && ref ? own / ref : null;
+    };
+    const ratio = (tws: number, twa: number): number | null => {
+      if (tws <= published[0].tws) return ratioAt(published[0], twa);
+      const last = published[published.length - 1];
+      if (tws >= last.tws) return ratioAt(last, twa);
+      for (let i = 0; i < published.length - 1; i++) {
+        const a = published[i];
+        const b = published[i + 1];
+        if (tws >= a.tws && tws <= b.tws) {
+          const ra = ratioAt(a, twa);
+          const rb = ratioAt(b, twa);
+          if (ra === null || rb === null) return ra ?? rb;
+          return ra + ((tws - a.tws) / (b.tws - a.tws)) * (rb - ra);
+        }
+      }
+      return null;
+    };
+
+    const existing = new Set(published.map((c) => c.tws));
+    const estimated = wanted
+      .filter((tws) => !existing.has(tws))
+      .map((tws) => ({
+        tws,
+        estimated: true,
+        points: twas
+          .map((twa) => {
+            const ref = referenceSpeed(reference, tws, twa);
+            const r = ratio(tws, twa);
+            return ref !== null && r !== null ? { twa, speed: Math.round(ref * r * 10) / 10 } : null;
+          })
+          .filter((p): p is { twa: number; speed: number } => p !== null),
+      }))
+      .filter((c) => c.points.length > 0);
+
+    return { ...config, curves: [...config.curves, ...estimated].sort((a, b) => a.tws - b.tws) };
+  });
+
+  return { ...polar, polarData };
+}
+
+// Apply to the factory polar so every sail plan covers 8 wind speeds
+LAGOON_440_POLAR.polarData = densifyPolarCurves(LAGOON_440_POLAR).polarData;
+LAGOON_440_POLAR.description =
+  (LAGOON_440_POLAR.description || '') +
+  ' Curves flagged "estimated" are derived from the Main + Jib polar using each sail plan\'s published speed ratios.';
+
+/**
+ * Lagoon 440 Factory Recommended Reefing Points
+ * Based on manufacturer guidelines for safe sail reduction
+ *
+ * Main Sail: 54 m² full area
+ *   - 1st reef at 15 kts TWS → ~43 m² (80% area)
+ *   - 2nd reef at 20 kts TWS → ~32 m² (60% area)
+ *   - 3rd reef (deep) at 25 kts TWS → ~24 m² (45% area)
+ *   - Storm trysail at 35+ kts TWS
+ *
+ * Headsail (Jib 49 m²):
+ *   - Full jib: 0-18 kts TWS
+ *   - 1st reef (75%) at 18 kts TWS → ~37 m²
+ *   - 2nd reef (50%) at 22 kts TWS → ~25 m²
+ *   - Storm jib at 30+ kts TWS → ~15 m²
+ */
+export interface ReefingPoint {
+  windSpeedMin: number; // TWS lower threshold (knots)
+  windSpeedMax: number; // TWS upper threshold (knots)
+  reefLevel: number;    // 0 = full, 1 = 1st reef, 2 = 2nd reef, 3 = deep reef
+  sailAreaPercent: number; // Percentage of full sail area
+  label: string;
+  description: string;
+}
+
+export const LAGOON_440_MAIN_REEFING: ReefingPoint[] = [
+  { windSpeedMin: 0,  windSpeedMax: 15, reefLevel: 0, sailAreaPercent: 100, label: 'Full Main', description: 'Full mainsail – 54 m²' },
+  { windSpeedMin: 15, windSpeedMax: 20, reefLevel: 1, sailAreaPercent: 80,  label: '1st Reef Main', description: '1st reef mainsail – ~43 m² (80%)' },
+  { windSpeedMin: 20, windSpeedMax: 25, reefLevel: 2, sailAreaPercent: 60,  label: '2nd Reef Main', description: '2nd reef mainsail – ~32 m² (60%)' },
+  { windSpeedMin: 25, windSpeedMax: 35, reefLevel: 3, sailAreaPercent: 45,  label: 'Deep Reef Main', description: '3rd reef (deep) mainsail – ~24 m² (45%)' },
+  { windSpeedMin: 35, windSpeedMax: 999, reefLevel: 3, sailAreaPercent: 0,  label: 'Storm Trysail', description: 'Storm trysail or bare poles' },
+];
+
+export const LAGOON_440_HEADSAIL_REEFING: ReefingPoint[] = [
+  { windSpeedMin: 0,  windSpeedMax: 18, reefLevel: 0, sailAreaPercent: 100, label: 'Full Jib', description: 'Full jib – 49 m²' },
+  { windSpeedMin: 18, windSpeedMax: 22, reefLevel: 1, sailAreaPercent: 75,  label: 'Reefed Jib', description: 'Reefed jib – ~37 m² (75%)' },
+  { windSpeedMin: 22, windSpeedMax: 30, reefLevel: 2, sailAreaPercent: 50,  label: 'Heavy Reef Jib', description: 'Heavily reefed jib – ~25 m² (50%)' },
+  { windSpeedMin: 30, windSpeedMax: 999, reefLevel: 3, sailAreaPercent: 0,  label: 'Storm Jib', description: 'Storm jib – ~15 m²' },
+];
+
+/**
+ * Get the recommended reefing for a given wind speed
+ */
+export function getReefingRecommendation(windSpeed: number): {
+  mainReef: ReefingPoint;
+  headsailReef: ReefingPoint;
+  reefingAdvice: string;
+} {
+  const mainReef = LAGOON_440_MAIN_REEFING.find(
+    r => windSpeed >= r.windSpeedMin && windSpeed < r.windSpeedMax
+  ) || LAGOON_440_MAIN_REEFING[LAGOON_440_MAIN_REEFING.length - 1];
+
+  const headsailReef = LAGOON_440_HEADSAIL_REEFING.find(
+    r => windSpeed >= r.windSpeedMin && windSpeed < r.windSpeedMax
+  ) || LAGOON_440_HEADSAIL_REEFING[LAGOON_440_HEADSAIL_REEFING.length - 1];
+
+  let reefingAdvice = `${mainReef.label} + ${headsailReef.label}`;
+  if (mainReef.reefLevel > 0 || headsailReef.reefLevel > 0) {
+    reefingAdvice += ` (${windSpeed.toFixed(0)} kts TWS)`;
+  }
+
+  return { mainReef, headsailReef, reefingAdvice };
+}
+
 /**
  * Get speed from polar for given conditions
  */

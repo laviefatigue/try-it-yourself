@@ -11,7 +11,7 @@ A comprehensive cloud-based mobile application designed for Lagoon 440 catamaran
 - **High Wind/Wave Warnings**: Customizable thresholds
 - **Daytime Arrival Planning**: Ensures arrival during daylight hours (6 AM - 6 PM)
 - **Route Weather Analysis**: Checks weather at waypoints and intermediate points
-- **Push & SMS Notifications**: Critical alerts via push notifications and SMS
+- **Push, SMS & WhatsApp Notifications**: Critical alerts via push notifications, SMS and WhatsApp
 - **Weather History**: Track and compare forecast accuracy vs actual conditions
 
 ### Cloud Backend & User Accounts
@@ -23,9 +23,9 @@ A comprehensive cloud-based mobile application designed for Lagoon 440 catamaran
 
 ### Notifications
 - **Push Notifications**: Real-time alerts via Expo notifications
-- **SMS Alerts**: Critical weather alerts via SMS (Twilio integration)
-- **Configurable**: Enable/disable by notification type
-- **Smart Routing**: Only sends critical alerts via SMS to save costs
+- **SMS & WhatsApp Alerts**: Critical weather alerts by SMS and/or WhatsApp through [Zernio](https://zernio.com); WhatsApp can also go through Meta's WhatsApp Cloud API as the primary channel, with Zernio as the backup (WhatsApp uses an approved message template)
+- **Configurable**: Each user picks push, SMS and/or WhatsApp; phone number and test messages in Weather Monitor
+- **Smart Routing**: Only sends critical alerts via SMS/WhatsApp to save costs
 
 ## Features
 
@@ -90,34 +90,76 @@ A comprehensive cloud-based mobile application designed for Lagoon 440 catamaran
 ## Installation
 
 ### Prerequisites
-- Node.js (v16 or higher)
-- npm or yarn
-- Expo CLI: `npm install -g expo-cli`
-- iOS Simulator (Mac) or Android Emulator
+- Node.js 22 LTS (22.13 or newer) or Node 24 (24.3 or newer), and npm. Expo SDK 58 (React Native 0.88) requires these versions; the project standardizes on 22.
+- MongoDB — only needed to run the backend against a real database (local `mongod`, MongoDB Atlas or Azure Cosmos DB)
+- A modern browser for the **Web app (default)**
+- Optional, native only: Expo Go on a phone, Xcode + iOS Simulator (Mac), or Android Studio + Android Emulator
+
+No global Expo CLI install is needed — the scripts use the project's local `expo` via `npx`.
 
 ### Setup Steps
 
-1. **Clone or download this repository**
-
-2. **Install dependencies**:
+1. **Clone the repository**:
 ```bash
-npm install
+git clone https://github.com/GotCode/Sailing_AI.git
 ```
 
-3. **Configure Windy.com API (Optional but Recommended)**:
-   - Register for a free API key at https://api.windy.com/api-key
-   - Open `src/services/windyService.ts`
-   - Replace `'YOUR_WINDY_API_KEY'` with your actual API key
-
-4. **Start the development server**:
 ```bash
-npm start
+cd Sailing_AI
 ```
 
-5. **Run on your device**:
-   - **iOS**: Press `i` in the terminal or scan QR code with Expo Go app
-   - **Android**: Press `a` in the terminal or scan QR code with Expo Go app
-   - **Web**: Press `w` in the terminal (limited functionality)
+2. **Install, build and test (frontend + backend) in one command**:
+```bash
+npm run ci
+```
+This runs `npm run setup` (installs frontend and backend dependencies), `npm run test:gpx`, the front-end tests (`npm test`), `npm run build:backend` and `npm run test:backend`. The backend tests do not need a running MongoDB (the acceptance tests download an in-memory MongoDB on first run, or use `MONGODB_URI_TEST`). Acceptance tests for the key features are described in [docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md).
+
+   To run the steps individually instead:
+```bash
+npm run setup
+```
+
+```bash
+npm run build:backend
+```
+
+```bash
+npm run test:backend
+```
+
+3. **Configure the backend**:
+```bash
+cp backend/.env.example backend/.env
+```
+   Edit `backend/.env` and set at least `MONGODB_URI` and `JWT_SECRET` (use a long random value). The `ZERNIO_*` (and optional `META_WHATSAPP_*`) settings are only needed for SMS/WhatsApp alerts. See [DEPLOYMENT.md](DEPLOYMENT.md#part-1-backend-server) for all variables.
+
+4. **Start the backend** (terminal 1):
+```bash
+cd backend && npm run dev
+```
+   Check it at http://localhost:3000/api/health.
+
+5. **Start the Web app — default** (terminal 2, repo root):
+```bash
+npm run web
+```
+   Expo starts in web mode and opens your browser (normally http://localhost:8081). The app uses `http://localhost:3000/api` by default; set `EXPO_PUBLIC_API_URL` to point elsewhere (see [DEPLOYMENT.md](DEPLOYMENT.md#21-shared-configuration-all-platforms)).
+
+6. **Configure Windy.com (optional but recommended)**:
+   - Get a free API key at https://api.windy.com/keys
+   - In the app, open the **Settings** tab, enter the key and validate it. The key is saved on the device; no code changes are needed.
+
+7. **(Optional) Run on iOS or Android**:
+```bash
+npm run ios
+```
+
+```bash
+npm run android
+```
+   Or run `npm start` and scan the QR code with Expo Go. On the Android Emulator set `EXPO_PUBLIC_API_URL=http://10.0.2.2:3000/api`; on a physical phone use your computer's LAN IP. Push notifications are only available on iOS/Android.
+
+For production deployment of the backend and the Web, iOS and Android apps, see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Usage
 
@@ -251,7 +293,7 @@ lagoon440-sailing-app/
 │   │   └── middleware/
 │   │       └── auth.ts
 │   └── package.json
-├── DEPLOYMENT.md                    # Complete deployment guide
+├── DEPLOYMENT.md                    # Deployment guide (backend + Web/iOS/Android)
 ├── POLAR_GUIDE.md                   # Polar diagram documentation
 └── README.md
 ```
@@ -265,7 +307,7 @@ lagoon440-sailing-app/
 - **expo-file-system**: File I/O operations
 - **@react-navigation**: Tab navigation
 - **axios**: HTTP requests for Windy.com API
-- **xml2js**: GPX file parsing
+- **fast-xml-parser**: GPX file parsing and generation (pure JS, works on Web, iOS and Android)
 
 ## API Configuration
 
@@ -306,14 +348,28 @@ export function getWindyService(apiKey?: string): WindyService {
 - Ensure GPS coordinates are valid (not 0, 0)
 
 ### App Won't Start
-- Clear Expo cache: `expo start -c`
-- Reinstall dependencies: `rm -rf node_modules && npm install`
-- Update Expo: `npm install expo@latest`
+- Clear Expo cache: `npx expo start --web -c`
+- Reinstall dependencies (frontend + backend): `rm -rf node_modules backend/node_modules && npm run setup`
+- Align Expo package versions with the installed SDK: `npx expo install --check`
+
+### Backend Won't Start
+- Check `backend/.env` exists and `MONGODB_URI` points to a running MongoDB
+- Confirm the health check responds: `curl http://localhost:3000/api/health`
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system diagram, components, dependent services and technology
+- [docs/INSTALLATION.md](docs/INSTALLATION.md) — server deployment (Docker Compose / HTTPS), installers, front-end builds
+- [docs/GOOGLE_MAPS_SETUP.md](docs/GOOGLE_MAPS_SETUP.md) — Google Maps keys (default map)
+- [docs/PASSKEYS.md](docs/PASSKEYS.md) — passkey sign-in setup
+- [docs/ACCEPTANCE_TESTS.md](docs/ACCEPTANCE_TESTS.md) — acceptance test catalogue
+- [docs/FEATURE_GAP_REVIEW.md](docs/FEATURE_GAP_REVIEW.md) — README feature review and gap status
+- [docs/TRACK.md](docs/TRACK.md) — implementation progress: releases, pull requests, branches, open work
+- [DEPLOYMENT.md](DEPLOYMENT.md) — full deployment guide (backend, Web, iOS, Android)
 
 ## Future Enhancements
 
 Potential features for future versions:
-- Map view with route visualization
 - Weather routing optimization
 - Anchor alarm
 - Logbook functionality
@@ -340,6 +396,6 @@ For issues or questions:
 
 ## Credits
 
-- Lagoon 440 polar diagram data: Based on published performance specifications
+- Lagoon 440 polar diagram data: Based on a published performance specifications
 - Wind data: Powered by Windy.com API
 - Built with React Native and Expo

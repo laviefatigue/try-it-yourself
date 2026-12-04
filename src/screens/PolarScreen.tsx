@@ -9,10 +9,13 @@ import {
   Modal,
   TextInput,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LAGOON_440_POLAR } from '../data/lagoon440Polar';
 import { PolarDiagram } from '../types/polar';
 import PolarChart from '../components/PolarChart';
 import ErrorPanel from '../components/ErrorPanel';
+import CloudPolarPanel from '../components/CloudPolarPanel';
+import { getActivePolar } from '../services/polarCloud';
 
 const PolarScreen: React.FC = () => {
   const [currentPolar, setCurrentPolar] = useState<PolarDiagram>(LAGOON_440_POLAR);
@@ -22,16 +25,106 @@ const PolarScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [showDetails, setShowDetails] = useState(false);
 
+  // Engine activation threshold (default 3 knots)
+  const [engineThreshold, setEngineThreshold] = useState<number>(3);
+
   const windSpeedNum = parseFloat(windSpeed) || 12;
   const twaNum = parseFloat(currentTWA) || 90;
   const speedNum = parseFloat(currentSpeed) || 0;
 
+  // Load engine threshold and the selected polar on mount
+  useEffect(() => {
+    loadEngineThreshold();
+    getActivePolar().then((polar) => {
+      if (polar) setCurrentPolar(polar);
+    });
+  }, []);
+
+  const loadEngineThreshold = async () => {
+    try {
+      const stored = await AsyncStorage.getItem('engineWindThreshold');
+      if (stored) {
+        setEngineThreshold(parseFloat(stored) || 3);
+      }
+    } catch (err) {
+      console.error('Failed to load engine threshold:', err);
+    }
+  };
+
+  const saveEngineThreshold = async (value: number) => {
+    try {
+      await AsyncStorage.setItem('engineWindThreshold', value.toString());
+      setEngineThreshold(value);
+      Alert.alert('Saved', `Engine activation threshold set to ${value} knots`);
+    } catch (err) {
+      Alert.alert('Error', 'Failed to save engine threshold');
+    }
+  };
+
   return (
     <View style={styles.container}>
+      <Text style={styles.screenTitle}>Sailing Polar Configuration</Text>
       <ScrollView style={styles.scrollView} contentContainerStyle={styles.scrollContent}>
+        {/* Info Box - Moved to top */}
+        <View style={styles.infoBox}>
+          <Text style={styles.infoTitle}>About Polar Diagrams</Text>
+          <Text style={styles.infoText}>
+            A polar diagram shows your boat's theoretical speed at different wind angles and wind
+            speeds. Use it to:
+          </Text>
+          <Text style={styles.infoText}>• Find optimal sailing angles</Text>
+          <Text style={styles.infoText}>• Compare your actual speed vs. target</Text>
+          <Text style={styles.infoText}>• Choose the best sail configuration</Text>
+          <Text style={styles.infoText}>• Calculate VMG (Velocity Made Good)</Text>
+        </View>
+
+        {/* Engine Activation Settings */}
+        <View style={styles.enginePanel}>
+          <Text style={styles.panelTitle}>Wind Threshold To Run Engine</Text>
+          <Text style={styles.engineDescription}>
+            Use engine when wind speed falls below the threshold. Adjust the value as needed.
+          </Text>
+          <View style={styles.engineInputRow}>
+            <Text style={styles.label}>Use Engine when Wind Speed &lt; (knots)</Text>
+            <View style={styles.engineInputContainer}>
+              <TouchableOpacity
+                style={styles.counterButton}
+                onPress={() => {
+                  const newVal = Math.max(0, engineThreshold - 1);
+                  setEngineThreshold(newVal);
+                }}
+              >
+                <Text style={styles.counterButtonText}>−</Text>
+              </TouchableOpacity>
+              <Text style={styles.counterValue}>{engineThreshold}</Text>
+              <TouchableOpacity
+                style={styles.counterButton}
+                onPress={() => {
+                  const newVal = Math.min(20, engineThreshold + 1);
+                  setEngineThreshold(newVal);
+                }}
+              >
+                <Text style={styles.counterButtonText}>+</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.saveThresholdButton}
+                onPress={() => saveEngineThreshold(engineThreshold)}
+              >
+                <Text style={styles.saveButtonText}>Save</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.engineNote}>
+              Default: 3 knots. Engine will activate when wind speed is below this value.
+            </Text>
+          </View>
+        </View>
+
         {/* Control Panel */}
         <View style={styles.controlPanel}>
-          <Text style={styles.panelTitle}>Polar Diagram Controls</Text>
+          <Text style={styles.panelTitle}>Wind & Speed Controls</Text>
+          <Text style={styles.engineDescription}>
+            Adjust wind speed and true wind angle to see how your boat performs under different conditions. The polar diagram updates in real time to show expected boat speed, optimal VMG angles, and recommended sail configurations.
+          </Text>
 
           <View style={styles.inputRow}>
             <View style={styles.inputGroup}>
@@ -86,6 +179,12 @@ const PolarScreen: React.FC = () => {
           currentSpeed={speedNum}
         />
 
+        {/* Cloud polar library: save / browse / copy / choose the polar in use */}
+        <CloudPolarPanel
+          currentPolar={currentPolar}
+          onUsePolar={(polar) => setCurrentPolar(polar ?? LAGOON_440_POLAR)}
+        />
+
         {/* Quick Reference */}
         <View style={styles.quickRef}>
           <Text style={styles.quickRefTitle}>Quick Reference</Text>
@@ -103,19 +202,6 @@ const PolarScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* Info Box */}
-        <View style={styles.infoBox}>
-          <Text style={styles.infoTitle}>About Polar Diagrams</Text>
-          <Text style={styles.infoText}>
-            A polar diagram shows your boat's theoretical speed at different wind angles and wind
-            speeds. Use it to:
-          </Text>
-          <Text style={styles.infoText}>• Find optimal sailing angles</Text>
-          <Text style={styles.infoText}>• Compare your actual speed vs. target</Text>
-          <Text style={styles.infoText}>• Choose the best sail configuration</Text>
-          <Text style={styles.infoText}>• Calculate VMG (Velocity Made Good)</Text>
-        </View>
-
         {/* Bottom padding */}
         <View style={{ height: 100 }} />
       </ScrollView>
@@ -128,7 +214,7 @@ const PolarScreen: React.FC = () => {
       >
         <View style={styles.modalContainer}>
           <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Polar Diagram Details</Text>
+            <Text style={styles.modalTitle}>Sailing Polar Details</Text>
             <TouchableOpacity onPress={() => setShowDetails(false)}>
               <Text style={styles.closeButton}>✕</Text>
             </TouchableOpacity>
@@ -155,11 +241,87 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
+  screenTitle: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    color: '#333',
+    textAlign: 'center',
+    paddingVertical: 16,
+    backgroundColor: '#F5F5F5',
+  },
   scrollView: {
     flex: 1,
   },
   scrollContent: {
     padding: 16,
+  },
+  enginePanel: {
+    backgroundColor: '#FFF3E0',
+    padding: 16,
+    borderRadius: 8,
+    marginBottom: 16,
+    borderLeftWidth: 4,
+    borderLeftColor: '#FF9800',
+  },
+  engineDescription: {
+    fontSize: 12,
+    color: '#666',
+    marginBottom: 12,
+    lineHeight: 18,
+  },
+  engineInputRow: {
+    marginBottom: 8,
+  },
+  engineInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  engineInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#DDD',
+    borderRadius: 4,
+    padding: 10,
+    fontSize: 14,
+    backgroundColor: '#FFFFFF',
+  },
+  counterButton: {
+    width: 40,
+    height: 40,
+    backgroundColor: '#FF9800',
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  counterButtonText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: 'bold',
+  },
+  counterValue: {
+    fontSize: 16,
+    fontWeight: 'bold',
+    color: '#333',
+    minWidth: 50,
+    textAlign: 'center',
+  },
+  saveThresholdButton: {
+    backgroundColor: '#FF9800',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 4,
+  },
+  saveButtonText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: 'bold',
+  },
+  engineNote: {
+    fontSize: 11,
+    color: '#999',
+    fontStyle: 'italic',
   },
   controlPanel: {
     backgroundColor: '#F5F5F5',

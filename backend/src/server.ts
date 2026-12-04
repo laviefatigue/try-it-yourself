@@ -1,118 +1,123 @@
 import express from 'express';
-import cors from 'cors';
-import dotenv from 'dotenv';
 import mongoose from 'mongoose';
+import cors from 'cors';
 import morgan from 'morgan';
+import dotenv from 'dotenv';
+
+// Load environment variables. Tests load .env.test via setupTests and must never pick up
+// a developer's real .env (it may hold live messaging / database credentials).
+if (process.env.NODE_ENV !== 'test') {
+  dotenv.config();
+}
+
 import authRoutes from './routes/auth';
 import routeRoutes from './routes/routes';
 import weatherRoutes from './routes/weather';
 import notificationRoutes from './routes/notifications';
 import polarRoutes from './routes/polars';
-
-dotenv.config();
+import { parseTrustProxy } from './config/trustProxy';
+import { findConfigProblems } from './config/env';
+import passkeyRoutes from './routes/passkeys';
+import wellKnownRoutes from './routes/wellKnown';
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Security: don't advertise the framework
+app.disable('x-powered-by');
+
+// Trust proxy: tells Express how many reverse proxies sit in front of the app, so
+// req.ip (used by the auth rate limiters) is the real client address rather than
+// the proxy's. Default false for local development; set TRUST_PROXY=1 on Azure
+// App Service. `true` is rejected because it lets clients spoof their IP.
+app.set('trust proxy', parseTrustProxy(process.env.TRUST_PROXY));
+
 // Middleware
-app.use(cors());
-app.use(express.json());
+// CORS: restrict to configured origins in production (comma-separated), allow all otherwise
+const corsOrigins = (process.env.CORS_ORIGINS || '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+app.use(cors(corsOrigins.length > 0 ? { origin: corsOrigins } : undefined));
 
-// Request logging
-if (process.env.NODE_ENV === 'production') {
-  // Use combined format for production (Apache style)
+// Request logging (silenced during automated tests)
+if (process.env.NODE_ENV !== 'test') {
   app.use(morgan('combined'));
-} else {
-  // Use dev format for development (colored, concise)
-  app.use(morgan('dev'));
 }
-
-// Database connection
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/lagoon440';
-
-// Track database connection state
-let isDbConnected = false;
-
-// Configure mongoose connection options
-mongoose.connection.on('connected', () => {
-  console.log('✓ Connected to MongoDB');
-  isDbConnected = true;
-});
-
-mongoose.connection.on('error', (err) => {
-  console.error('✗ MongoDB connection error:', err);
-  isDbConnected = false;
-});
-
-mongoose.connection.on('disconnected', () => {
-  console.log('✗ MongoDB disconnected. Attempting to reconnect...');
-  isDbConnected = false;
-});
-
-// Graceful shutdown
-process.on('SIGINT', async () => {
-  console.log('\nShutting down gracefully...');
-  await mongoose.connection.close();
-  console.log('MongoDB connection closed');
-  process.exit(0);
-});
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true }));
 
 // Routes
+// Passkey routes are mounted before the general auth router so their paths are explicit
+app.use('/api/auth/passkeys', passkeyRoutes);
 app.use('/api/auth', authRoutes);
+// Passkey domain association for the iOS / Android apps
+app.use('/.well-known', wellKnownRoutes);
 app.use('/api/routes', routeRoutes);
 app.use('/api/weather', weatherRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/polars', polarRoutes);
 
-// Health check with database status
-app.get('/health', (req, res) => {
-  const dbStatus = mongoose.connection.readyState;
-  const dbStates = {
-    0: 'disconnected',
-    1: 'connected',
-    2: 'connecting',
-    3: 'disconnecting',
-  };
+// Health check endpoint
+app.get('/api/health', (req, res) => {
+  // Check MongoDB connection
+  const isDbConnected = mongoose.connection.readyState === 1;
 
   res.json({
     status: isDbConnected ? 'healthy' : 'degraded',
     timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
     database: {
-      status: dbStates[dbStatus as keyof typeof dbStates] || 'unknown',
       connected: isDbConnected,
     },
   });
 });
 
-// Error handling middleware
-app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
-  console.error(err.stack);
-  res.status(500).json({ error: 'Something went wrong!' });
+// Unknown API paths answer in JSON, like every other API error, so the app can show them
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: `Not found: ${req.method} ${req.originalUrl}` });
 });
 
-// Start server with database connection
-async function startServer() {
-  try {
-    console.log('Connecting to MongoDB...');
-    await mongoose.connect(MONGODB_URI, {
-      serverSelectionTimeoutMS: 5000, // Timeout after 5 seconds
-      socketTimeoutMS: 45000, // Close sockets after 45 seconds of inactivity
-    });
+// Error handling middleware. Client errors (such as a malformed JSON body) keep
+// their 4xx status; anything else is a 500 whose details stay in the server log.
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+  const status = Number(err?.status || err?.statusCode);
+  if (status >= 400 && status < 500) {
+    const error = err.type === 'entity.parse.failed'
+      ? 'Invalid request body: not valid JSON'
+      : (err.expose && err.message) || 'Bad request';
+    return res.status(status).json({ error });
+  }
+  console.error('Error:', err);
+  res.status(500).json({ error: 'Internal server error. Please try again later.' });
+});
 
-    console.log(`✓ Database connected successfully`);
+// Check configuration, connect to MongoDB and start server
+export const startServer = async () => {
+  const configProblems = findConfigProblems();
+  if (configProblems.length > 0) {
+    console.error('Cannot start server: configuration problem(s):');
+    configProblems.forEach((problem) => console.error(`  - ${problem}`));
+    process.exit(1);
+  }
+
+  try {
+    if (!process.env.JWT_SECRET) {
+      throw new Error('JWT_SECRET environment variable is not set');
+    }
+    const mongoUri = process.env.MONGODB_URI || 'mongodb://localhost:27017/lagoon440';
+
+    await mongoose.connect(mongoUri);
+    console.log('Connected to MongoDB');
 
     app.listen(PORT, () => {
-      console.log(`✓ Server is running on port ${PORT}`);
-      console.log(`✓ Health check available at http://localhost:${PORT}/health`);
+      console.log(`Server running on port ${PORT}`);
     });
   } catch (error) {
-    console.error('✗ Failed to start server:', error);
-    console.error('✗ Database connection failed. Server will not start.');
-    process.exit(1); // Exit with error code
+    console.error('Failed to start server:', error);
+    process.exit(1);
   }
-}
+};
 
-// Start the server
-startServer();
-
+// For testing purposes
 export default app;

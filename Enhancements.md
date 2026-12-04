@@ -1,0 +1,70 @@
+Version 0.9
+
+SAILING: 
+    ✅ Add support for Google map code plus
+    ✅ Only one Map button - Consolidated to "Open Map" for both Start and End points
+    ✅ Start Date: support calendar dialog to pick date
+    ✅ Move Sailing Mode up
+    ✅ Add responsive design for desktop, mobile, and tablet devices
+
+ROUTE MANAGEMENT
+    ✅ Each Route use the label route <Start-End><date>
+    ✅ Bug: Arrival date was incorrect
+    ✅ display the functional message for buttons when the cursor  hovering over or a right touch of the button 
+Polar
+    ✅ Polar Diagram page title changes to "Sailing Polar Configuration"
+    ✅ Engine start at Wind Speed, use a counter up/down button, make it best 
+    ✅ Move the guide information on top of the page
+
+Weather Monitor 
+    ✅ add "Sailing AI Agent Parameters"
+    ✅ Revise "Monitor weather conditions along your route and receive alerts" to "Cloud AI agent monitors the weather condition along your sailing route and send weather alerts for changes"
+
+Profile
+    ✅ Your Features => AI Agent features
+ UI Change:
+ ✅ Move the Sailing Mode to the top, above the Start and End points
+✅ Change the "Lagoon 440 Sailing" to "Sailing AI" 
+✅ Use the same size for the "Open Map" buttons
+✅ Start Date: support calendar dialog to pick date
+✅ Add prompt for all buttons when the mouse cursor hover over
+Planned Route Waypoints
+✅ Change the labbel "Auto Planned Route Detail"
+✅ Add estimate total miles to the planned route label as "Navigation Route from <start point> To <end point>, <estimate total miles> in <estimate total in days and hours>
+✅ Change the Start "ETA:" to "Depart time:" and the End "ETA" to "(ETA) Arrival time:"
+
+Route Management
+✅ Change the inside "Route Management" label to "Route Review & Edit"
+✅ A route must have 2 waypoints, do not allow remove more than 2 waypoints 
+
+Operation:
+    ✅ Revise the layout design to support for desktop or mobile phone or tablet devices
+    ✅ When the "GPS" button is clicked, change both Start and End Points location to GPS format.
+    ✅ Add "Play Sound and Confirm Alert" option in the "Notifications" panel.  When an alert is notified, play a sound until the user confirm and respond to the alert by closing it. 
+✅ Change "Real GPS" to "Realtime", "Start Real Tracking" to "Start Route".
+  ✅ When the user click on the "Start Route or Run Simulation", with the weather monitoring enabled, send an initial notification to let the user know his monitoring has started.
+  
+04/03/2026 At Hong Ngu
+Corrections:
+-  In the "Sailing Polar Controls" Add the option to "Use Engine when Wind Speed < preset 3 Knot. Allows the value to be changed  
+-  rename the "Navigation Route from Start To Destination, 0.0 miles in 4 hours" to "Auto Planning Route"
+- The Start GPS point is incorrect.  It needs to be the entered GPS point
+- Change the "Save to Profile" to "Cancel" to return the Auto Planning Route to the Sailing Tab.
+
+Route Tab:
+- The calculation of warning arrival outside the configured arrival time is incorrect. 
+
+Weather Monitor Tab
+- Move the "About AI Weather Monitoring" section to the top.
+- Move the "Sailing AI Agent Parameters" section to the bottom
+
+Profile Tab:
+- Change "Made with ❤️ for sailors" to "Sail with ❤️ for sailors"
+
+Sailing Tab:
+- Starting and Ending Points can use Google Plus code, Ex: "4JGR+9QF Kien Luong, Kien Giang, Vietnam" - Fix this
+- Remove the ? button
+- When click on the GPS button, do not copy GPS location of Start to End after the initialization
+- Open Map, opens the Google map with the GPS location in the Start or End point.
+- Use the term Start Point and End Point
+- Draw the planned route in the Route Map with porpotional GPS coordinates scale in N, E, S, W direction of the rectangular sailing region of the Start-End points + 20 miles  
